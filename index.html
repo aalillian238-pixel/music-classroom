@@ -1,0 +1,325 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>音樂創作教室</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5fb;color:#26324b;font-family:Arial,"Noto Sans TC",sans-serif}
+header{background:#5146a5;color:white;padding:20px 14px;text-align:center}
+header h1{margin:0;font-size:25px}
+header p{margin:7px 0 0;font-size:14px}
+main{max-width:950px;margin:auto;padding:12px}
+.panel{background:white;border-radius:16px;padding:15px;margin:12px 0;box-shadow:0 2px 9px #00000012}
+h2{font-size:19px;margin:0 0 12px;color:#5146a5}
+button,select,input{font-size:15px;border-radius:9px;padding:10px;border:1px solid #ccd1df}
+button{background:#5146a5;color:white;border:0;cursor:pointer;margin:3px}
+button:active{transform:scale(.97)}
+button.secondary{background:#e9e7fa;color:#40378c}
+button.red{background:#d94b62}
+.controls{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+label{font-size:14px}
+.piano-wrap{overflow-x:auto;padding:8px 0}
+.piano{display:flex;gap:3px;width:max-content}
+.key{width:43px;height:125px;background:white;color:#333;border:1px solid #aaa;border-radius:0 0 7px 7px;display:flex;align-items:end;justify-content:center;padding:5px 1px;font-size:11px}
+.key.black{background:#252536;color:white;height:82px;width:30px;margin-left:-16px;margin-right:-16px;z-index:2;border-radius:0 0 5px 5px}
+.key:active{background:#c9c3fa}
+.hint{font-size:13px;color:#687087}
+#staff{width:100%;height:155px;background:#fff;border:1px solid #e0e2ec;border-radius:10px}
+.block-area{background:#f5f4fc;border-radius:12px;padding:10px;min-height:90px}
+.block{background:#ffca55;border-radius:12px;padding:10px;margin:8px 0;color:#443514;border:2px solid #e9ac31}
+.block.rest{background:#8fd6d0;border-color:#55bcb2}
+.block.repeat{background:#b9a9f4;border-color:#927bdc}
+.block input,.block select{padding:6px;width:auto;max-width:110px}
+.block button{padding:6px 9px;font-size:13px}
+.nested{margin:9px 0 2px 15px;padding:7px;border-left:4px solid #8b77d3;background:#ffffff75;border-radius:7px}
+.empty{color:#8b90a2;text-align:center;padding:20px}
+footer{text-align:center;color:#8990a5;padding:20px;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+<h1>🎵 音樂創作教室</h1>
+<p>彈奏、讀譜、組合自己的旋律！</p>
+</header>
+<main>
+
+<section class="panel">
+<h2>🎹 線上鋼琴 C1～B7</h2>
+<p class="hint">點擊琴鍵即可發出聲音。左右滑動可以看不同音域。</p>
+<div class="piano-wrap"><div class="piano" id="piano"></div></div>
+</section>
+
+<section class="panel">
+<h2>🎼 五線譜</h2>
+<canvas id="staff" height="155"></canvas>
+<p class="hint">播放積木時，會依照旋律顯示音符位置。</p>
+</section>
+
+<section class="panel">
+<h2>🎚️ 音樂設定</h2>
+<div class="controls">
+<label>拍號
+<select id="meter">
+<option>2/4</option><option>3/4</option>
+<option selected>4/4</option><option>3/8</option>
+<option>6/8</option><option>9/8</option><option>12/8</option>
+</select>
+</label>
+<label>速度 BPM
+<input id="bpm" type="number" min="40" max="240" value="100" style="width:80px">
+</label>
+</div>
+</section>
+
+<section class="panel">
+<h2>🧩 音樂積木工作區</h2>
+<p class="hint">按下方按鈕加入積木。可以調整音高、音符長度，也能建立重複積木。</p>
+<div class="controls">
+<button onclick="addNote()">🎵 加入音符</button>
+<button class="secondary" onclick="addRest()">休止符</button>
+<button class="secondary" onclick="addRepeat()">🔁 重複積木</button>
+</div>
+<div id="workspace" class="block-area">
+<div class="empty" id="empty">還沒有積木，請先加入音符！</div>
+</div>
+<div class="controls" style="margin-top:12px">
+<button onclick="playMusic()">▶ 播放旋律</button>
+<button class="red" onclick="stopMusic()">■ 停止</button>
+<button class="secondary" onclick="clearMusic()">清空積木</button>
+</div>
+<p id="status" class="hint">準備就緒</p>
+</section>
+
+<footer>音樂創作教室｜手機與電腦皆可使用</footer>
+</main>
+
+<script>
+const names=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const noteNames=['全音符','二分音符','四分音符','八分音符','十六分音符'];
+const noteBeats=[4,2,1,0.5,0.25];
+let audio=null,playing=false,runToken=0;
+let blocks=[],nextId=1;
+
+function getAudio(){
+ if(!audio) audio=new (window.AudioContext||window.webkitAudioContext)();
+ if(audio.state==='suspended') audio.resume();
+ return audio;
+}
+function frequency(midi){return 440*Math.pow(2,(midi-69)/12)}
+function playTone(midi,duration){
+ const ctx=getAudio();
+ const osc=ctx.createOscillator();
+ const gain=ctx.createGain();
+ osc.type='sine';
+ osc.frequency.value=frequency(midi);
+ gain.gain.setValueAtTime(0.0001,ctx.currentTime);
+ gain.gain.exponentialRampToValueAtTime(0.22,ctx.currentTime+0.02);
+ gain.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+duration);
+ osc.connect(gain);gain.connect(ctx.destination);
+ osc.start();osc.stop(ctx.currentTime+duration+0.03);
+}
+function pitchName(midi){
+ return names[midi%12]+(Math.floor(midi/12)-1);
+}
+function buildPiano(){
+ const piano=document.getElementById('piano');
+ for(let octave=1;octave<=7;octave++){
+  for(let n=0;n<12;n++){
+   const midi=(octave+1)*12+n;
+   const key=document.createElement('button');
+   key.className='key '+([1,3,6,8,10].includes(n)?'black':'');
+   key.textContent=pitchName(midi);
+   key.title=pitchName(midi);
+   key.onclick=()=>playTone(midi,0.6);
+   piano.appendChild(key);
+  }
+ }
+}
+function addNote(target=blocks){
+ target.push({id:nextId++,type:'note',pitch:60,duration:2});
+ render();
+}
+function addRest(target=blocks){
+ target.push({id:nextId++,type:'rest',duration:2});
+ render();
+}
+function addRepeat(){
+ blocks.push({id:nextId++,type:'repeat',times:4,children:[
+  {id:nextId++,type:'note',pitch:60,duration:2}
+ ]});
+ render();
+}
+function moveBlock(list,index,dir){
+ const to=index+dir;
+ if(to<0||to>=list.length)return;
+ [list[index],list[to]]=[list[to],list[index]];
+ render();
+}
+function removeBlock(list,index){list.splice(index,1);render()}
+function renderList(list,container){
+ list.forEach((b,i)=>{
+  const div=document.createElement('div');
+  div.className='block '+b.type;
+  const move=document.createElement('span');
+  move.textContent='積木 '+(i+1)+'　';
+  div.appendChild(move);
+
+  if(b.type==='note'){
+   div.append('音符 ');
+   const pitch=document.createElement('select');
+   for(let m=24;m<=107;m++){
+    const op=document.createElement('option');
+    op.value=m;op.textContent=pitchName(m);
+    if(m===b.pitch)op.selected=true;
+    pitch.appendChild(op);
+   }
+   pitch.onchange=()=>{b.pitch=Number(pitch.value);drawStaff()};
+   div.appendChild(pitch);
+   div.append('　');
+   const duration=document.createElement('select');
+   noteNames.forEach((name,j)=>{
+    const op=document.createElement('option');
+    op.value=j;op.textContent=name;
+    if(noteBeats[j]===b.duration)op.selected=true;
+    duration.appendChild(op);
+   });
+   duration.onchange=()=>{b.duration=noteBeats[Number(duration.value)]};
+   div.appendChild(duration);
+  }
+  if(b.type==='rest'){
+   div.append('休止符　');
+   const duration=document.createElement('select');
+   noteNames.forEach((name,j)=>{
+    const op=document.createElement('option');
+    op.value=j;op.textContent=name;
+    if(noteBeats[j]===b.duration)op.selected=true;
+    duration.appendChild(op);
+   });
+   duration.onchange=()=>b.duration=noteBeats[Number(duration.value)];
+   div.appendChild(duration);
+  }
+  if(b.type==='repeat'){
+   div.append('重複 ');
+   const count=document.createElement('input');
+   count.type='number';count.min=1;count.max=100;
+   count.value=b.times;
+   count.onchange=()=>b.times=Math.max(1,Math.min(100,Number(count.value)||1));
+   div.appendChild(count);
+   div.append(' 次');
+   const nested=document.createElement('div');
+   nested.className='nested';
+   const title=document.createElement('div');
+   title.textContent='重複區域：';
+   nested.appendChild(title);
+   const add=document.createElement('button');
+   add.textContent='＋ 音符';
+   add.onclick=()=>addNote(b.children);
+   nested.appendChild(add);
+   const rest=document.createElement('button');
+   rest.textContent='＋ 休止符';
+   rest.onclick=()=>addRest(b.children);
+   nested.appendChild(rest);
+   renderList(b.children,nested);
+   div.appendChild(nested);
+  }
+  const tools=document.createElement('div');
+  tools.style.marginTop='7px';
+  const up=document.createElement('button');up.textContent='↑';
+  up.onclick=()=>moveBlock(list,i,-1);
+  const down=document.createElement('button');down.textContent='↓';
+  down.onclick=()=>moveBlock(list,i,1);
+  const del=document.createElement('button');del.textContent='刪除';
+  del.className='red';del.onclick=()=>removeBlock(list,i);
+  tools.append(up,down,del);div.appendChild(tools);
+  container.appendChild(div);
+ });
+}
+function render(){
+ const area=document.getElementById('workspace');
+ area.innerHTML='';
+ if(!blocks.length){
+  area.innerHTML='<div class="empty">還沒有積木，請先加入音符！</div>';
+ }else renderList(blocks,area);
+ drawStaff();
+}
+function flatten(list,out=[]){
+ list.forEach(b=>{
+  if(b.type==='repeat'){
+   for(let i=0;i<b.times;i++)flatten(b.children,out);
+  }else out.push(b);
+ });
+ return out;
+}
+function drawStaff(){
+ const canvas=document.getElementById('staff');
+ const ctx=canvas.getContext('2d');
+ const w=canvas.clientWidth||600;
+ const h=155;
+ const dpr=window.devicePixelRatio||1;
+ canvas.width=w*dpr;canvas.height=h*dpr;
+ ctx.scale(dpr,dpr);
+ ctx.clearRect(0,0,w,h);
+ ctx.strokeStyle='#68718a';ctx.lineWidth=1;
+ for(let i=0;i<5;i++){
+  const y=38+i*15;
+  ctx.beginPath();ctx.moveTo(20,y);ctx.lineTo(w-15,y);ctx.stroke();
+ }
+ const sequence=flatten(blocks);
+ const shown=sequence.slice(0,Math.max(1,Math.floor((w-45)/32)));
+ shown.forEach((b,i)=>{
+  if(b.type!=='note')return;
+  const x=35+i*32;
+  const midi=b.pitch;
+  const y=98-(midi-60)*3.2;
+  ctx.fillStyle='#5146a5';
+  ctx.beginPath();ctx.ellipse(x,y,7,5,-0.3,0,Math.PI*2);ctx.fill();
+  if(b.duration<=1){
+   ctx.strokeStyle='#5146a5';ctx.lineWidth=1.5;
+   ctx.beginPath();ctx.moveTo(x+6,y);ctx.lineTo(x+6,y-35);ctx.stroke();
+  }
+  if(b.duration===0.5||b.duration===0.25){
+   ctx.beginPath();ctx.moveTo(x+6,y-35);ctx.quadraticCurveTo(x+19,y-25,x+7,y-15);ctx.stroke();
+  }
+ });
+}
+function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
+async function playMusic(){
+ stopMusic();
+ const token=runToken;
+ const sequence=flatten(blocks);
+ if(!sequence.length){
+  document.getElementById('status').textContent='請先加入音符積木！';
+  return;
+ }
+ playing=true;
+ document.getElementById('status').textContent='🎶 正在播放...';
+ const bpm=Math.max(40,Math.min(240,Number(document.getElementById('bpm').value)||100));
+ for(const b of sequence){
+  if(token!==runToken)return;
+  const ms=60000/bpm*b.duration;
+  if(b.type==='note')playTone(b.pitch,ms/1000*0.9);
+  await sleep(ms);
+ }
+ if(token===runToken){
+  playing=false;
+  document.getElementById('status').textContent='播放完成！';
+ }
+}
+function stopMusic(){
+ runToken++;
+ playing=false;
+ document.getElementById('status').textContent='已停止';
+}
+function clearMusic(){
+ stopMusic();blocks=[];render();
+ document.getElementById('status').textContent='積木已清空';
+}
+buildPiano();
+render();
+window.addEventListener('resize',drawStaff);
+</script>
+</body>
+</html>
